@@ -1572,6 +1572,14 @@ export class KeepKeyHDWallet implements core.HDWallet, core.BTCWallet, core.ETHW
     return Solana.solanaSignTx(this.transport, msg);
   }
 
+  public solanaSignTxTwoStep(
+    initial: core.SolanaSignTx,
+    genesisHash: Uint8Array,
+    refresh: () => Promise<core.SolanaSignTx>
+  ): Promise<core.SolanaSignedTx> {
+    return Solana.solanaSignTxTwoStep(this.transport, initial, genesisHash, refresh);
+  }
+
   public solanaSignOffchainMessage(msg: core.SolanaSignOffchainMessage): Promise<core.SolanaOffchainMessageSignature> {
     return Solana.solanaSignOffchainMessage(this.transport, msg);
   }

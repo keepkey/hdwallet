@@ -38,6 +38,9 @@ export class Transport extends core.Transport {
   // A PIN matrix can sit unattended indefinitely. Start its response deadline
   // only when the host submits a PIN or cancels the prompt.
   private pinSubmitted?: () => void;
+  // Between two device calls the host can be waiting for a network response.
+  // The lock owner must cancel and read the device's reply before releasing.
+  private cancelHostWait?: () => void;
 
   /// One per transport, unlike on Trezor, since the contention is
   /// only per-device, not global.
@@ -213,6 +216,22 @@ export class Transport extends core.Transport {
 
   public async handleCancellableResponse() {
     return this.readResponse(false);
+  }
+
+  /** For use inside lockDuring, with no outstanding transport read. */
+  public async waitForHost<T>(action: () => Promise<T>, timeoutMs: number): Promise<T> {
+    if (this.cancelHostWait) throw new Error("KeepKey is already waiting for a host response");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelled = new Promise<never>((_, reject) => {
+      this.cancelHostWait = () => reject(new core.ActionCancelled());
+      timer = setTimeout(() => reject(new Error("KeepKey host response timed out")), timeoutMs);
+    });
+    try {
+      return await Promise.race([cancelled, action()]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      this.cancelHostWait = undefined;
+    }
   }
 
   public async readResponse(
@@ -422,7 +441,11 @@ export class Transport extends core.Transport {
         response.message_enum === Messages.MessageType.MESSAGETYPE_FAILURE &&
         response.message.code === Types.FailureType.FAILURE_ACTIONCANCELLED
       ) {
-        this.callInProgress = { main: undefined, debug: undefined };
+        // A synchronous Cancel drains a host-side abort under the existing
+        // lock. Keep queued calls chained behind its owner until it settles.
+        if (msgTypeEnum !== Messages.MessageType.MESSAGETYPE_CANCEL) {
+          this.callInProgress = { main: undefined, debug: undefined };
+        }
         throw new core.ActionCancelled();
       }
       if (response.message_type === core.Events.FAILURE) throw response;
@@ -449,6 +472,10 @@ export class Transport extends core.Transport {
   }
 
   public async cancel() {
+    if (this.cancelHostWait) {
+      this.cancelHostWait();
+      return;
+    }
     if (!this.userActionRequired) return;
     try {
       this.callInProgress = { main: undefined, debug: undefined };

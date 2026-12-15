@@ -4,8 +4,20 @@ import * as core from "@keepkey/hdwallet-core";
 import * as bs58 from "bs58";
 import * as jspb from "google-protobuf";
 
+import {
+  CAPABILITY_SOLANA_TWO_STEP_SIGNING,
+  MESSAGETYPE_SOLANAREFRESHREQUEST,
+  MESSAGETYPE_SOLANAREVIEWFINISH,
+  MESSAGETYPE_SOLANAREVIEWSTART,
+  reviewCommitment,
+  SolanaRefreshRequest,
+  SolanaReviewFinish,
+  SolanaReviewStart,
+} from "./solanaReviewWire";
 import { Transport } from "./transport";
 import { messageNameRegistry, messageTypeRegistry } from "./typeRegistry";
+
+export { CAPABILITY_SOLANA_TWO_STEP_SIGNING, SolanaRefreshRequest, SolanaReviewFinish, SolanaReviewStart };
 
 // Cast to access methods that exist at runtime but not in @types/google-protobuf
 const Msg = jspb.Message as any;
@@ -1124,6 +1136,9 @@ function registerSolanaMessages() {
   mt["MESSAGETYPE_SOLANAMESSAGESIGNATURE"] = MESSAGETYPE_SOLANAMESSAGESIGNATURE;
   mt["MESSAGETYPE_SOLANASIGNOFFCHAINMESSAGE"] = MESSAGETYPE_SOLANASIGNOFFCHAINMESSAGE;
   mt["MESSAGETYPE_SOLANAOFFCHAINMESSAGESIGNATURE"] = MESSAGETYPE_SOLANAOFFCHAINMESSAGESIGNATURE;
+  mt["MESSAGETYPE_SOLANAREVIEWSTART"] = MESSAGETYPE_SOLANAREVIEWSTART;
+  mt["MESSAGETYPE_SOLANAREFRESHREQUEST"] = MESSAGETYPE_SOLANAREFRESHREQUEST;
+  mt["MESSAGETYPE_SOLANAREVIEWFINISH"] = MESSAGETYPE_SOLANAREVIEWFINISH;
 
   // Register name lookup (for readResponse event emitting)
   messageNameRegistry[MESSAGETYPE_SOLANAGETADDRESS] = "SolanaGetAddress";
@@ -1134,6 +1149,9 @@ function registerSolanaMessages() {
   messageNameRegistry[MESSAGETYPE_SOLANAMESSAGESIGNATURE] = "SolanaMessageSignature";
   messageNameRegistry[MESSAGETYPE_SOLANASIGNOFFCHAINMESSAGE] = "SolanaSignOffchainMessage";
   messageNameRegistry[MESSAGETYPE_SOLANAOFFCHAINMESSAGESIGNATURE] = "SolanaOffchainMessageSignature";
+  messageNameRegistry[MESSAGETYPE_SOLANAREVIEWSTART] = "SolanaReviewStart";
+  messageNameRegistry[MESSAGETYPE_SOLANAREFRESHREQUEST] = "SolanaRefreshRequest";
+  messageNameRegistry[MESSAGETYPE_SOLANAREVIEWFINISH] = "SolanaReviewFinish";
 
   // Register protobuf constructors (for fromMessageBuffer deserialization)
   messageTypeRegistry[MESSAGETYPE_SOLANAGETADDRESS] = SolanaGetAddress as any;
@@ -1144,6 +1162,9 @@ function registerSolanaMessages() {
   messageTypeRegistry[MESSAGETYPE_SOLANAMESSAGESIGNATURE] = SolanaMessageSignature as any;
   messageTypeRegistry[MESSAGETYPE_SOLANASIGNOFFCHAINMESSAGE] = SolanaSignOffchainMessage as any;
   messageTypeRegistry[MESSAGETYPE_SOLANAOFFCHAINMESSAGESIGNATURE] = SolanaOffchainMessageSignature as any;
+  messageTypeRegistry[MESSAGETYPE_SOLANAREVIEWSTART] = SolanaReviewStart;
+  messageTypeRegistry[MESSAGETYPE_SOLANAREFRESHREQUEST] = SolanaRefreshRequest;
+  messageTypeRegistry[MESSAGETYPE_SOLANAREVIEWFINISH] = SolanaReviewFinish;
 }
 
 // Register on module load
@@ -1177,120 +1198,123 @@ export async function solanaGetAddress(transport: Transport, msg: core.SolanaGet
   return core.mustBeDefined(solanaAddress.getAddress());
 }
 
+function encodeSolanaSignTx(msg: core.SolanaSignTx): jspb.Message {
+  const signTx = new SolanaSignTx();
+  signTx.setAddressNList(msg.addressNList);
+
+  // Accept rawTx as Uint8Array, Buffer, hex string, or base64 string
+  let rawBytes: Uint8Array;
+  if (msg.rawTx instanceof Uint8Array) {
+    rawBytes = msg.rawTx;
+  } else if (typeof msg.rawTx === "string") {
+    // Try hex first, then base64
+    if (/^[0-9a-fA-F]+$/.test(msg.rawTx)) {
+      rawBytes = core.fromHexString(msg.rawTx);
+    } else {
+      rawBytes = Uint8Array.from(Buffer.from(msg.rawTx, "base64"));
+    }
+  } else {
+    rawBytes = new Uint8Array(msg.rawTx as any);
+  }
+  signTx.setRawTx(rawBytes);
+  if (msg.allowBlindSigning === true) {
+    signTx.setAllowOpaque(true);
+  }
+
+  /*
+   * Additive SolanaSignTx fields are appended at the wire level because this
+   * file intentionally carries a small jspb compatibility shim. Protobuf
+   * fields are order-independent, and firmware's nanopb decoder reads the
+   * same canonical field numbers emitted by device-protocol.
+   */
+  const extraFields: Uint8Array[] = [];
+  const certifiedWire: Partial<CertifiedWireEnvelope> & { lutAccounts: Uint8Array[] } = {
+    lutAccounts: [],
+  };
+  const certified = msg.certificate !== undefined;
+  if (certified) {
+    if (!msg.schema || msg.schema.signerKeyId !== 0x80) {
+      throw new Error("certified Solana request requires schema signerKeyId 0x80");
+    }
+    if (msg.lutProof && msg.lutProof.signerKeyId !== 0x80) {
+      throw new Error("certified Solana LUT proof requires signerKeyId 0x80");
+    }
+  } else if (msg.schema?.signerKeyId === 0x80 || msg.lutProof?.signerKeyId === 0x80) {
+    throw new Error("Solana delegate signerKeyId 0x80 requires a certificate");
+  }
+  for (const tokenInfo of msg.tokenInfo || []) {
+    extraFields.push(encodeLengthDelimited(4, encodeSolanaTokenInfo(tokenInfo)));
+  }
+  if (msg.lutProof) {
+    if (msg.lutProof.accounts.length < 1 || msg.lutProof.accounts.length > 8) {
+      throw new Error("lutProof.accounts must contain 1-8 accounts");
+    }
+    for (const account of msg.lutProof.accounts) {
+      const accountBytes = toSolanaPubkey(account, "lut account");
+      certifiedWire.lutAccounts.push(accountBytes);
+      extraFields.push(encodeLengthDelimited(5, accountBytes));
+    }
+    const lutSignature = toBytes(msg.lutProof.signature);
+    if (lutSignature.length !== 64) {
+      throw new Error(`lutProof.signature must be exactly 64 bytes, got ${lutSignature.length}`);
+    }
+    extraFields.push(encodeLengthDelimited(6, lutSignature), encodeVarintField(7, msg.lutProof.signerKeyId));
+    certifiedWire.lutSignature = lutSignature;
+    certifiedWire.lutSignerKeyId = msg.lutProof.signerKeyId;
+  }
+  if (msg.lutAccounts) {
+    // Unsigned host resolution (7.17+): field 5 alone. Firmware refuses it
+    // next to a LUT proof, a schema or a certificate.
+    if (msg.lutProof || msg.schema || certified) {
+      throw new Error("lutAccounts cannot be combined with lutProof, schema or certificate");
+    }
+    if (msg.lutAccounts.length < 1 || msg.lutAccounts.length > 64) {
+      throw new Error("lutAccounts must contain 1-64 accounts");
+    }
+    for (const account of msg.lutAccounts) {
+      extraFields.push(encodeLengthDelimited(5, toSolanaPubkey(account, "lut account")));
+    }
+  }
+  if (msg.schema) {
+    const payload = toBytes(msg.schema.payload);
+    const signature = toBytes(msg.schema.signature);
+    if (payload.length === 0) {
+      throw new Error("schema.payload must not be empty");
+    }
+    if (signature.length !== 64) {
+      throw new Error(`schema.signature must be exactly 64 bytes, got ${signature.length}`);
+    }
+    extraFields.push(
+      encodeLengthDelimited(9, payload),
+      encodeLengthDelimited(10, signature),
+      encodeVarintField(11, msg.schema.signerKeyId)
+    );
+    certifiedWire.schemaPayload = payload;
+    certifiedWire.schemaSignature = signature;
+    certifiedWire.schemaSignerKeyId = msg.schema.signerKeyId;
+  }
+  for (const owner of msg.tokenRecipientOwners || []) {
+    extraFields.push(encodeLengthDelimited(12, toSolanaPubkey(owner, "token recipient owner")));
+  }
+  if (msg.certificate) {
+    const certificate = toBytes(msg.certificate);
+    if (certificate.length !== 139) {
+      throw new Error(`certificate must be exactly 139 bytes, got ${certificate.length}`);
+    }
+    extraFields.push(encodeLengthDelimited(13, certificate));
+    certifiedWire.certificate = certificate;
+  }
+  const outbound: jspb.Message =
+    extraFields.length > 0 ? withAppendedFields(signTx, concatBytes(...extraFields)) : signTx;
+  if (certified) {
+    assertCertifiedWireEnvelope(outbound.serializeBinary(), certifiedWire as CertifiedWireEnvelope);
+  }
+  return outbound;
+}
+
 export async function solanaSignTx(transport: Transport, msg: core.SolanaSignTx): Promise<core.SolanaSignedTx> {
   return transport.lockDuring(async () => {
-    const signTx = new SolanaSignTx();
-    signTx.setAddressNList(msg.addressNList);
-
-    // Accept rawTx as Uint8Array, Buffer, hex string, or base64 string
-    let rawBytes: Uint8Array;
-    if (msg.rawTx instanceof Uint8Array) {
-      rawBytes = msg.rawTx;
-    } else if (typeof msg.rawTx === "string") {
-      // Try hex first, then base64
-      if (/^[0-9a-fA-F]+$/.test(msg.rawTx)) {
-        rawBytes = core.fromHexString(msg.rawTx);
-      } else {
-        rawBytes = Uint8Array.from(Buffer.from(msg.rawTx, "base64"));
-      }
-    } else {
-      rawBytes = new Uint8Array(msg.rawTx as any);
-    }
-    signTx.setRawTx(rawBytes);
-    if (msg.allowBlindSigning === true) {
-      signTx.setAllowOpaque(true);
-    }
-
-    /*
-     * Additive SolanaSignTx fields are appended at the wire level because this
-     * file intentionally carries a small jspb compatibility shim. Protobuf
-     * fields are order-independent, and firmware's nanopb decoder reads the
-     * same canonical field numbers emitted by device-protocol.
-     */
-    const extraFields: Uint8Array[] = [];
-    const certifiedWire: Partial<CertifiedWireEnvelope> & { lutAccounts: Uint8Array[] } = {
-      lutAccounts: [],
-    };
-    const certified = msg.certificate !== undefined;
-    if (certified) {
-      if (!msg.schema || msg.schema.signerKeyId !== 0x80) {
-        throw new Error("certified Solana request requires schema signerKeyId 0x80");
-      }
-      if (msg.lutProof && msg.lutProof.signerKeyId !== 0x80) {
-        throw new Error("certified Solana LUT proof requires signerKeyId 0x80");
-      }
-    } else if (msg.schema?.signerKeyId === 0x80 || msg.lutProof?.signerKeyId === 0x80) {
-      throw new Error("Solana delegate signerKeyId 0x80 requires a certificate");
-    }
-    for (const tokenInfo of msg.tokenInfo || []) {
-      extraFields.push(encodeLengthDelimited(4, encodeSolanaTokenInfo(tokenInfo)));
-    }
-    if (msg.lutProof) {
-      if (msg.lutProof.accounts.length < 1 || msg.lutProof.accounts.length > 8) {
-        throw new Error("lutProof.accounts must contain 1-8 accounts");
-      }
-      for (const account of msg.lutProof.accounts) {
-        const accountBytes = toSolanaPubkey(account, "lut account");
-        certifiedWire.lutAccounts.push(accountBytes);
-        extraFields.push(encodeLengthDelimited(5, accountBytes));
-      }
-      const lutSignature = toBytes(msg.lutProof.signature);
-      if (lutSignature.length !== 64) {
-        throw new Error(`lutProof.signature must be exactly 64 bytes, got ${lutSignature.length}`);
-      }
-      extraFields.push(encodeLengthDelimited(6, lutSignature), encodeVarintField(7, msg.lutProof.signerKeyId));
-      certifiedWire.lutSignature = lutSignature;
-      certifiedWire.lutSignerKeyId = msg.lutProof.signerKeyId;
-    }
-    if (msg.lutAccounts) {
-      // Unsigned host resolution (7.17+): field 5 alone. Firmware refuses it
-      // next to a LUT proof, a schema or a certificate.
-      if (msg.lutProof || msg.schema || certified) {
-        throw new Error("lutAccounts cannot be combined with lutProof, schema or certificate");
-      }
-      if (msg.lutAccounts.length < 1 || msg.lutAccounts.length > 64) {
-        throw new Error("lutAccounts must contain 1-64 accounts");
-      }
-      for (const account of msg.lutAccounts) {
-        extraFields.push(encodeLengthDelimited(5, toSolanaPubkey(account, "lut account")));
-      }
-    }
-    if (msg.schema) {
-      const payload = toBytes(msg.schema.payload);
-      const signature = toBytes(msg.schema.signature);
-      if (payload.length === 0) {
-        throw new Error("schema.payload must not be empty");
-      }
-      if (signature.length !== 64) {
-        throw new Error(`schema.signature must be exactly 64 bytes, got ${signature.length}`);
-      }
-      extraFields.push(
-        encodeLengthDelimited(9, payload),
-        encodeLengthDelimited(10, signature),
-        encodeVarintField(11, msg.schema.signerKeyId)
-      );
-      certifiedWire.schemaPayload = payload;
-      certifiedWire.schemaSignature = signature;
-      certifiedWire.schemaSignerKeyId = msg.schema.signerKeyId;
-    }
-    for (const owner of msg.tokenRecipientOwners || []) {
-      extraFields.push(encodeLengthDelimited(12, toSolanaPubkey(owner, "token recipient owner")));
-    }
-    if (msg.certificate) {
-      const certificate = toBytes(msg.certificate);
-      if (certificate.length !== 139) {
-        throw new Error(`certificate must be exactly 139 bytes, got ${certificate.length}`);
-      }
-      extraFields.push(encodeLengthDelimited(13, certificate));
-      certifiedWire.certificate = certificate;
-    }
-    const outbound: jspb.Message =
-      extraFields.length > 0 ? withAppendedFields(signTx, concatBytes(...extraFields)) : signTx;
-    if (certified) {
-      assertCertifiedWireEnvelope(outbound.serializeBinary(), certifiedWire as CertifiedWireEnvelope);
-    }
-
-    const resp = await transport.call(MESSAGETYPE_SOLANASIGNTX, outbound, {
+    const resp = await transport.call(MESSAGETYPE_SOLANASIGNTX, encodeSolanaSignTx(msg), {
       msgTimeout: core.LONG_TIMEOUT,
       omitLock: true,
     });
@@ -1303,6 +1327,104 @@ export async function solanaSignTx(transport: Transport, msg: core.SolanaSignTx)
     return {
       signature: signedTx.getSignature_asU8(),
     };
+  });
+}
+
+function encodeReview(msg: core.SolanaSignTx) {
+  if (msg.allowBlindSigning || msg.lutAccounts) {
+    throw new Error("solana: two-step signing does not permit blind signing or unverified lookup accounts");
+  }
+  const wire = encodeSolanaSignTx(msg).serializeBinary();
+  return { wire, ...reviewCommitment(wire) };
+}
+
+/** A failed review is terminal. Never retry it as a single-step signature. */
+export async function solanaSignTxTwoStep(
+  transport: Transport,
+  initial: core.SolanaSignTx,
+  genesisHash: Uint8Array,
+  refresh: () => Promise<core.SolanaSignTx>
+): Promise<core.SolanaSignedTx> {
+  if (!(genesisHash instanceof Uint8Array) || genesisHash.length !== 32) {
+    throw new Error("solana: genesis hash must be exactly 32 bytes");
+  }
+  // Snapshot caller-owned bytes before any await (Buffer.slice aliases memory).
+  const genesis = Uint8Array.from(genesisHash);
+  const reviewed = encodeReview(initial);
+  return transport.lockDuring(async () => {
+    const options = { omitLock: true, msgTimeout: core.LONG_TIMEOUT };
+    // Check this connection under the same lock, independent of a cached
+    // version, feature snapshot, or the presence of the host-side method.
+    const features = await transport.call(Messages.MessageType.MESSAGETYPE_GETFEATURES, new Messages.GetFeatures(), {
+      omitLock: true,
+    });
+    const capabilities: number[] = features.message?.capabilitiesList ?? [];
+    if (
+      features.message_enum !== Messages.MessageType.MESSAGETYPE_FEATURES ||
+      !Array.isArray(capabilities) ||
+      !capabilities.includes(CAPABILITY_SOLANA_TWO_STEP_SIGNING)
+    ) {
+      throw new Error("solana: device does not advertise two-step signing");
+    }
+
+    let refreshing = false;
+    try {
+      const request = await transport.call(
+        MESSAGETYPE_SOLANAREVIEWSTART,
+        new SolanaReviewStart(reviewed.wire, genesis),
+        options
+      );
+      if (
+        request.message_enum !== MESSAGETYPE_SOLANAREFRESHREQUEST ||
+        !(request.proto instanceof SolanaRefreshRequest)
+      ) {
+        throw new Error(`solana: expected refresh request, got ${request.message_type}`);
+      }
+      refreshing = true;
+      const challenge = request.proto.getChallenge_asU8();
+      const refreshed = encodeReview(await transport.waitForHost(refresh, 15_000));
+      if (!bytesEqual(reviewed.commitment, refreshed.commitment)) {
+        throw new Error("solana: refreshed transaction changed reviewed terms");
+      }
+      if (bytesEqual(reviewed.blockhash, refreshed.blockhash)) {
+        throw new Error("solana: blockhash was not refreshed");
+      }
+      if (
+        reviewed.lutSignature &&
+        (!refreshed.lutSignature || bytesEqual(reviewed.lutSignature, refreshed.lutSignature))
+      ) {
+        throw new Error("solana: lookup proof was not refreshed");
+      }
+      refreshing = false;
+      const result = await transport.call(
+        MESSAGETYPE_SOLANAREVIEWFINISH,
+        new SolanaReviewFinish(refreshed.wire, challenge, genesis),
+        options
+      );
+      if (result.message_enum !== MESSAGETYPE_SOLANASIGNEDTX || !(result.proto instanceof SolanaSignedTx)) {
+        throw new Error(`solana: expected signed transaction, got ${result.message_type}`);
+      }
+      const signature = result.proto.getSignature_asU8();
+      if (signature.length !== 64) throw new Error("solana: expected a 64-byte signature");
+      return { signature };
+    } catch (error) {
+      // Device-side cancellation has already cleared the review. Sending
+      // another Cancel could interrupt a newly started workflow.
+      if (
+        !refreshing &&
+        (error instanceof core.ActionCancelled ||
+          (core.isIndexable(error) && error.message_type === core.Events.FAILURE))
+      ) {
+        throw error;
+      }
+      // No read is pending. Drain the Cancel acknowledgement while still
+      // locked, preserving the original error. A wire timeout quarantines
+      // the transport; the device clears its outstanding review on expiry.
+      await transport
+        .call(Messages.MessageType.MESSAGETYPE_CANCEL, new Messages.Cancel(), { omitLock: true })
+        .catch(() => undefined);
+      throw error;
+    }
   });
 }
 

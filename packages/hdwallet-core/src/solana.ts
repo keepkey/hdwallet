@@ -119,5 +119,17 @@ export interface SolanaWallet extends SolanaWalletInfo, HDWallet {
   readonly _supportsSolana: boolean;
   solanaGetAddress(msg: SolanaGetAddress): Promise<string | null>;
   solanaSignTx(msg: SolanaSignTx): Promise<SolanaSignedTx | null>;
+  /**
+   * Review a legacy/v0 single-signer message (without signature slots), then
+   * confirm the refreshed message on a device advertising capability 36.
+   * The callback runs under the transport lock. Use network calls only and
+   * supply the complete request, including a fresh transaction-bound LUT proof
+   * if applicable. Never retry a failed review through solanaSignTx.
+   */
+  solanaSignTxTwoStep(
+    initial: SolanaSignTx,
+    genesisHash: Uint8Array,
+    refresh: () => Promise<SolanaSignTx>
+  ): Promise<SolanaSignedTx>;
   solanaSignOffchainMessage(msg: SolanaSignOffchainMessage): Promise<SolanaOffchainMessageSignature | null>;
 }
