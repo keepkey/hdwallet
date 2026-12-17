@@ -68,7 +68,7 @@ function fields(wire: Uint8Array) {
 
 // Exercise real Transport framing, protobuf registry and locking with a
 // deterministic in-memory USB peer. There is no device or signing operation.
-function fixture(capability = true) {
+function fixture(capability = true, extra: number[] = []) {
   const replies: Uint8Array[] = [];
   const writes: { type: number; wire: Uint8Array }[] = [];
   const reply = (type: number, wire: Uint8Array) => {
@@ -107,7 +107,7 @@ function fixture(capability = true) {
   });
   const features = new Messages.Features();
   // The published proto predates capability 36. Its decoder must preserve it.
-  features.setCapabilitiesList((capability ? [18, 36] : [18]) as any);
+  features.setCapabilitiesList((capability ? [18, 36, ...extra] : [18]) as any);
   reply(MT.MESSAGETYPE_FEATURES, features.serializeBinary());
   const fail = () => {
     const failure = new Messages.Failure();
@@ -153,6 +153,25 @@ describe("Solana two-step device review", () => {
     expect(start[2]).toEqual(genesis);
     expect(finish[2]).toEqual(challenge);
     expect(finish[3]).toEqual(genesis);
+  });
+
+  it("requires both certified lookup capabilities before a guarded two-step review", async () => {
+    const guarded = (n: number) => ({
+      ...transaction(n, true),
+      schema: { payload: Uint8Array.from(Buffer.from("4b4b534f4c53433104", "hex")), signature: bytes(64, 8), signerKeyId: 128 },
+      certificate: bytes(139, 9),
+      lutProof: { accounts: Array.from({ length: 20 }, (_, i) => bytes(32, i)), signature: bytes(64, n), signerKeyId: 128 },
+    });
+    for (const extra of [[], [33], [34]]) {
+      const f = fixture(true, extra);
+      await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).rejects.toThrow(/Guarded/);
+      expect(f.types()).toEqual([GET]);
+    }
+    const f = fixture(true, [33, 34]);
+    f.reply(REQUEST, field1(challenge));
+    f.reply(SIGNED, field1(signature));
+    await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).resolves.toEqual({ signature });
+    expect(f.types()).toEqual([GET, START, FINISH]);
   });
 
   it("nests the exact certified v0 encoder output, allowing a refreshed transaction-bound LUT proof", async () => {

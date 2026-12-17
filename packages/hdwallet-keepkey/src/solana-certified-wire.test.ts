@@ -1,6 +1,12 @@
 import * as jspb from "google-protobuf";
 
-import { SolanaSignedTx, solanaSignTx } from "./solana";
+import { KeepKeyHDWallet } from "./keepkey";
+import {
+  CAPABILITY_SOLANA_CERTIFIED_LUT_20,
+  CAPABILITY_SOLANA_GUARDED_CERTIFIED_SCHEMA,
+  SolanaSignedTx,
+  solanaSignTx,
+} from "./solana";
 
 const SOLANA_SIGN_TX = 752;
 const SOLANA_SIGNED_TX = 753;
@@ -96,6 +102,51 @@ describe("certified Solana wire shapes", () => {
       },
       certificate: new Uint8Array(139).fill(0x33),
     });
+  });
+
+  it("sends a 20-account certified proof only if the device advertises support", async () => {
+    const transport = makeTransport((bytes) => {
+      expect(decodeFieldNumbers(bytes).filter((field) => field === 5)).toHaveLength(20);
+    });
+    const getFeatures = jest
+      .fn()
+      .mockResolvedValueOnce({ capabilitiesList: [] })
+      .mockResolvedValueOnce({ capabilitiesList: [CAPABILITY_SOLANA_CERTIFIED_LUT_20] })
+      .mockResolvedValueOnce({ capabilitiesList: [CAPABILITY_SOLANA_CERTIFIED_LUT_20] })
+      .mockResolvedValueOnce({
+        capabilitiesList: [CAPABILITY_SOLANA_CERTIFIED_LUT_20, CAPABILITY_SOLANA_GUARDED_CERTIFIED_SCHEMA],
+      });
+    const wallet = { transport, getFeatures } as unknown as KeepKeyHDWallet;
+    const sign = KeepKeyHDWallet.prototype.solanaSignTx.bind(wallet);
+    const request = {
+      addressNList: PATH,
+      rawTx: new Uint8Array([0x80, 0x00]),
+      lutProof: {
+        accounts: Array.from({ length: 20 }, (_, i) => new Uint8Array(32).fill(i + 1)),
+        signature: new Uint8Array(64).fill(0x21),
+        signerKeyId: 0x80,
+      },
+      schema: {
+        payload: new Uint8Array([0x4b, 0x4b, 0x53, 0x4f, 0x4c]),
+        signature: new Uint8Array(64).fill(0x22),
+        signerKeyId: 0x80,
+      },
+      certificate: new Uint8Array(139).fill(0x33),
+    };
+
+    await expect(sign(request)).rejects.toThrow(/1-8 accounts/);
+    expect(transport.call).not.toHaveBeenCalled();
+    await sign(request);
+    expect(transport.call).toHaveBeenCalledTimes(1);
+
+    const guardedRequest = {
+      ...request,
+      schema: { ...request.schema, payload: new Uint8Array(Buffer.from("4b4b534f4c53433104", "hex")) },
+    };
+    await expect(sign(guardedRequest)).rejects.toThrow(/Guarded Solana schema requires compatible firmware/);
+    expect(transport.call).toHaveBeenCalledTimes(1);
+    await sign(guardedRequest);
+    expect(transport.call).toHaveBeenCalledTimes(2);
   });
 
   it("rejects partial or mixed certified material before transport", async () => {

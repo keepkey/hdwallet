@@ -1198,6 +1198,37 @@ export async function solanaGetAddress(transport: Transport, msg: core.SolanaGet
   return core.mustBeDefined(solanaAddress.getAddress());
 }
 
+export const SOLANA_LUT_ATTESTATION_MAX = 8;
+export const SOLANA_CERTIFIED_LUT_MAX = 20;
+export const CAPABILITY_SOLANA_CERTIFIED_LUT_20 = 33;
+export const CAPABILITY_SOLANA_GUARDED_CERTIFIED_SCHEMA = 34;
+
+export function isGuardedCertifiedSchema(payload: Uint8Array | string | undefined): boolean {
+  if (!payload) return false;
+  const bytes = toBytes(payload);
+  return bytes[8] === 4 && Buffer.from(bytes.subarray(0, 8)).toString("ascii") === "KKSOLSC1";
+}
+
+function assertReviewSupport(
+  review: { guarded: boolean; extended: boolean },
+  capabilities: readonly number[]
+): void {
+  const extended = capabilities.includes(CAPABILITY_SOLANA_CERTIFIED_LUT_20);
+  if (review.guarded && (!extended || !capabilities.includes(CAPABILITY_SOLANA_GUARDED_CERTIFIED_SCHEMA))) {
+    throw new Error("Guarded Solana schema requires compatible firmware and a certified lookup proof");
+  }
+  if (review.extended && !extended) throw new Error("lutProof.accounts must contain 1-8 accounts");
+}
+
+function proofRequirements(msg: core.SolanaSignTx) {
+  const guarded = isGuardedCertifiedSchema(msg.schema?.payload);
+  if (guarded && (!msg.certificate || !msg.lutProof)) {
+    throw new Error("Guarded Solana schema requires compatible firmware and a certified lookup proof");
+  }
+  const extended = !!msg.certificate && (msg.lutProof?.accounts.length ?? 0) > SOLANA_LUT_ATTESTATION_MAX;
+  return { guarded, extended };
+}
+
 function encodeSolanaSignTx(msg: core.SolanaSignTx): jspb.Message {
   const signTx = new SolanaSignTx();
   signTx.setAddressNList(msg.addressNList);
@@ -1246,8 +1277,9 @@ function encodeSolanaSignTx(msg: core.SolanaSignTx): jspb.Message {
     extraFields.push(encodeLengthDelimited(4, encodeSolanaTokenInfo(tokenInfo)));
   }
   if (msg.lutProof) {
-    if (msg.lutProof.accounts.length < 1 || msg.lutProof.accounts.length > 8) {
-      throw new Error("lutProof.accounts must contain 1-8 accounts");
+    const max = certified ? SOLANA_CERTIFIED_LUT_MAX : SOLANA_LUT_ATTESTATION_MAX;
+    if (msg.lutProof.accounts.length < 1 || msg.lutProof.accounts.length > max) {
+      throw new Error(`lutProof.accounts must contain 1-${max} accounts`);
     }
     for (const account of msg.lutProof.accounts) {
       const accountBytes = toSolanaPubkey(account, "lut account");
@@ -1312,9 +1344,15 @@ function encodeSolanaSignTx(msg: core.SolanaSignTx): jspb.Message {
   return outbound;
 }
 
-export async function solanaSignTx(transport: Transport, msg: core.SolanaSignTx): Promise<core.SolanaSignedTx> {
+export async function solanaSignTx(
+  transport: Transport,
+  msg: core.SolanaSignTx,
+  capabilities: readonly number[] = []
+): Promise<core.SolanaSignedTx> {
+  assertReviewSupport(proofRequirements(msg), capabilities);
+  const encoded = encodeSolanaSignTx(msg);
   return transport.lockDuring(async () => {
-    const resp = await transport.call(MESSAGETYPE_SOLANASIGNTX, encodeSolanaSignTx(msg), {
+    const resp = await transport.call(MESSAGETYPE_SOLANASIGNTX, encoded, {
       msgTimeout: core.LONG_TIMEOUT,
       omitLock: true,
     });
@@ -1335,7 +1373,7 @@ function encodeReview(msg: core.SolanaSignTx) {
     throw new Error("solana: two-step signing does not permit blind signing or unverified lookup accounts");
   }
   const wire = encodeSolanaSignTx(msg).serializeBinary();
-  return { wire, ...reviewCommitment(wire) };
+  return { wire, ...proofRequirements(msg), ...reviewCommitment(wire) };
 }
 
 /** A failed review is terminal. Never retry it as a single-step signature. */
@@ -1367,6 +1405,7 @@ export async function solanaSignTxTwoStep(
       throw new Error("solana: device does not advertise two-step signing");
     }
 
+    assertReviewSupport(reviewed, capabilities);
     let refreshing = false;
     try {
       const request = await transport.call(
@@ -1383,6 +1422,7 @@ export async function solanaSignTxTwoStep(
       refreshing = true;
       const challenge = request.proto.getChallenge_asU8();
       const refreshed = encodeReview(await transport.waitForHost(refresh, 15_000));
+      assertReviewSupport(refreshed, capabilities);
       if (!bytesEqual(reviewed.commitment, refreshed.commitment)) {
         throw new Error("solana: refreshed transaction changed reviewed terms");
       }
