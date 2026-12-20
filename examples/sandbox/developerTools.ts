@@ -862,6 +862,48 @@ export const THORCHAIN_TOOLS: ToolOperation[] = [
 ];
 
 /**
+ * Nano (XNO) Developer Tools
+ */
+export const NANO_TOOLS: ToolOperation[] = [
+  {
+    id: "nano-address",
+    label: "Get Address",
+    description: "Generate Nano (XNO) address for a given derivation path",
+    category: "Addresses",
+    inputs: [
+      {
+        id: "nano-addr-path",
+        label: "Derivation Path",
+        type: "text",
+        placeholder: "m/44'/165'/0'",
+        defaultValue: "m/44'/165'/0'",
+      },
+      {
+        id: "nano-addr-display",
+        label: "Show on Device",
+        type: "select",
+        options: [
+          { value: "false", label: "No" },
+          { value: "true", label: "Yes" },
+        ],
+      },
+    ],
+    action: async () => {
+      const wallet = getWallet();
+      const pathStr = ($("#nano-addr-path") as any).val();
+      const showDisplay = ($("#nano-addr-display") as any).val() === "true";
+
+      const result = await wallet.nanoGetAddress({
+        addressNList: parsePath(pathStr),
+        showDisplay: showDisplay,
+      });
+
+      return `Address: ${result}\nPath: ${pathStr}\nShown on device: ${showDisplay ? "Yes" : "No"}`;
+    },
+  },
+];
+
+/**
  * Initialize interactive tool panels
  */
 export function initializeToolPanels(containerId: string, tools: ToolOperation[]): void {

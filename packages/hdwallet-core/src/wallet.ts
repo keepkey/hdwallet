@@ -11,6 +11,7 @@ import { ETHWallet, ETHWalletInfo } from "./ethereum";
 import { FioWallet, FioWalletInfo } from "./fio";
 import { KavaWallet, KavaWalletInfo } from "./kava";
 import { MayachainWallet, MayachainWalletInfo } from "./mayachain";
+import { NanoWallet, NanoWalletInfo } from "./nano";
 import { OsmosisWallet, OsmosisWalletInfo } from "./osmosis";
 import { RippleWallet, RippleWalletInfo } from "./ripple";
 import { SecretWallet, SecretWalletInfo } from "./secret";
@@ -262,6 +263,14 @@ export function supportsSolana(wallet: HDWallet): wallet is SolanaWallet {
 
 export function infoSolana(info: HDWalletInfo): info is SolanaWalletInfo {
   return isObject(info) && (info as any)._supportsSolanaInfo;
+}
+
+export function supportsNano(wallet: HDWallet): wallet is NanoWallet {
+  return isObject(wallet) && (wallet as any)._supportsNano;
+}
+
+export function infoNano(info: HDWalletInfo): info is NanoWalletInfo {
+  return isObject(info) && (info as any)._supportsNanoInfo;
 }
 export function supportsDebugLink(wallet: HDWallet): wallet is DebugLinkWallet {
   return isObject(wallet) && (wallet as any)._supportsDebugLink;

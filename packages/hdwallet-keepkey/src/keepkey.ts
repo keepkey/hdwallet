@@ -10,6 +10,7 @@ import * as Eos from "./eos";
 import * as Eth from "./ethereum";
 import * as Hive from "./hive";
 import * as Mayachain from "./mayachain";
+import * as Nano from "./nano";
 import * as Osmosis from "./osmosis";
 import * as Ripple from "./ripple";
 import * as Solana from "./solana";
@@ -466,6 +467,7 @@ export class KeepKeyHDWalletInfo
   readonly _supportsSolanaInfo = true;
   readonly _supportsTronInfo = true;
   readonly _supportsTonInfo = true;
+  readonly _supportsNanoInfo = true;
   readonly _supportsHive = true;
 
   public getVendor(): string {
@@ -550,6 +552,10 @@ export class KeepKeyHDWalletInfo
 
   public tonGetAccountPaths(msg: core.TonGetAccountPaths): Array<core.TonAccountPath> {
     return Ton.tonGetAccountPaths(msg);
+  }
+
+  public nanoGetAccountPaths(msg: core.NanoGetAccountPaths): Array<core.NanoAccountPath> {
+    return Nano.nanoGetAccountPaths(msg);
   }
 
   public hasOnDevicePinEntry(): boolean {
@@ -828,6 +834,8 @@ export class KeepKeyHDWallet implements core.HDWallet, core.BTCWallet, core.ETHW
   _supportsTron = true;
   readonly _supportsTonInfo = true;
   _supportsTon = true;
+  readonly _supportsNanoInfo = true;
+  _supportsNano = true;
   readonly _supportsHive = true;
 
   transport: Transport;
@@ -1634,6 +1642,14 @@ export class KeepKeyHDWallet implements core.HDWallet, core.BTCWallet, core.ETHW
 
   public tonNextAccountPath(msg: core.TonAccountPath): core.TonAccountPath | undefined {
     return this.info.tonNextAccountPath(msg);
+  }
+
+  public nanoGetAccountPaths(msg: core.NanoGetAccountPaths): Array<core.NanoAccountPath> {
+    return this.info.nanoGetAccountPaths(msg);
+  }
+
+  public nanoGetAddress(msg: core.NanoGetAddress): Promise<string> {
+    return Nano.nanoGetAddress(this.transport, msg);
   }
 
   public zcashGetOrchardFVK(account: number = 0): Promise<{ ak: Uint8Array; nk: Uint8Array; rivk: Uint8Array }> {

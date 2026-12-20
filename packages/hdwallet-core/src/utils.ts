@@ -151,6 +151,7 @@ const slip44Table = Object.freeze({
   Solana: 501,
   Tron: 195,
   Ton: 607,
+  Nano: 165,
 } as const);
 type Slip44ByCoin<T> = T extends keyof typeof slip44Table ? (typeof slip44Table)[T] : number | undefined;
 export function slip44ByCoin<T extends Coin>(coin: T): Slip44ByCoin<T> {
