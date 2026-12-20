@@ -20,6 +20,7 @@ export * from "./tron";
 export * from "./ton";
 export * from "./thorchain";
 export * from "./mayachain";
+export * from "./nano";
 export * from "./transport";
 export * from "./utils";
 export * from "./wallet";

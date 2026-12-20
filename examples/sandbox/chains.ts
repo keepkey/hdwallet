@@ -175,6 +175,17 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     contentId: "blockchain-ripple",
     architecture: "XRP",
   },
+  // Nano (XNO)
+  {
+    id: "nano",
+    name: "Nano",
+    caip: "",
+    icon: "",
+    color: "#209CE9",
+    sortOrder: 14,
+    contentId: "blockchain-nano",
+    architecture: "Other",
+  },
   // Debug
   {
     id: "debug",
@@ -182,7 +193,7 @@ export const CHAIN_CONFIGS: ChainConfig[] = [
     caip: "",
     icon: "",
     color: "#FF6B6B",
-    sortOrder: 14,
+    sortOrder: 15,
     contentId: "blockchain-debug",
     architecture: "Other",
   },

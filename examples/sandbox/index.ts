@@ -18,6 +18,7 @@ import {
   ETHEREUM_TOOLS,
   initializeToolPanels,
   LITECOIN_TOOLS,
+  NANO_TOOLS,
   RIPPLE_TOOLS,
   THORCHAIN_TOOLS,
 } from "./developerTools";
@@ -842,6 +843,7 @@ initializeToolPanels("thorchain-tools-container", THORCHAIN_TOOLS);
 initializeToolPanels("litecoin-tools-container", LITECOIN_TOOLS);
 initializeToolPanels("dogecoin-tools-container", DOGECOIN_TOOLS);
 initializeToolPanels("ripple-tools-container", RIPPLE_TOOLS);
+initializeToolPanels("nano-tools-container", NANO_TOOLS);
 
 /**
  * TABLE ROW CLICK HANDLER - Show chain tools

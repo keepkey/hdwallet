@@ -1,5 +1,6 @@
 export * from "./adapter";
 export * from "./keepkey";
+export * from "./nano";
 export * from "./solana";
 export * from "./tron";
 export * from "./ton";
