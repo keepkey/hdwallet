@@ -196,27 +196,29 @@ function prepareSignTx(
     unsignedTx.addOutputs(newOutput, k);
   });
 
-  const txmap: Record<string, unknown> = {}; // Create a map of transactions by txid needed for the KeepKey signing flow.
+  const txmap: Record<string, Types.TransactionType> = Object.create(null);
   txmap["unsigned"] = unsignedTx;
 
   const forceBip143Coins = ["BitcoinGold", "BitcoinCash", "BitcoinSV", "Zcash"];
   if (forceBip143Coins.includes(coin)) return txmap;
 
-  inputs.forEach((inputTx) => {
-    if (inputTx.txid in txmap) return;
+  const isWitness = (input: core.BTCSignTxInputKK) =>
+    input.scriptType === core.BTCInputScriptType.SpendP2SHWitness ||
+    input.scriptType === core.BTCInputScriptType.SpendWitness ||
+    input.scriptType === core.BTCInputScriptType.SpendTaproot;
 
-    if (
-      inputTx.scriptType === core.BTCInputScriptType.SpendP2SHWitness ||
-      inputTx.scriptType === core.BTCInputScriptType.SpendWitness ||
-      inputTx.scriptType === core.BTCInputScriptType.SpendTaproot ||
-      inputTx.scriptType === core.BTCInputScriptType.External
-    )
-      return;
+  inputs.forEach((inputTx) => {
+    const txid = inputTx.txid.toLowerCase();
+    if (txid in txmap || inputTx.scriptType === core.BTCInputScriptType.External) return;
+    // Firmware 7.17 asks for each parent when verifying a multi-input fee.
+    // Single-input witness spends and older clients may omit the parent.
+    if (isWitness(inputTx) && (inputs.length === 1 || !inputTx.hex)) return;
 
     const prevTx = ((): core.BitcoinTx => {
       if (inputTx.tx) return inputTx.tx;
       if (!inputTx.hex) throw new Error("non-segwit inputs must have the associated prev tx");
       const tx = bitcoinjs.Transaction.fromHex(inputTx.hex);
+      if (isWitness(inputTx) && tx.getId() !== txid) throw new Error("Previous transaction ID mismatch");
       return {
         version: tx.version,
         locktime: tx.locktime,
@@ -280,8 +282,20 @@ function prepareSignTx(
       tx.setVersion(prevTx.version | (dip2_type << 16));
     }
 
-    txmap[inputTx.txid] = tx;
+    txmap[txid] = tx;
   });
+
+  // A parent may fund several inputs. Check every referenced output even
+  // though its transaction is decoded and stored only once.
+  for (const input of inputs) {
+    if (!isWitness(input)) continue;
+    const parent = txmap[input.txid.toLowerCase()];
+    if (!parent) continue;
+    const output = parent.getBinOutputsList()[input.vout];
+    if (!output || String(output.getAmount()) !== input.amount) {
+      throw new Error("Previous transaction output or amount mismatch");
+    }
+  }
 
   return txmap;
 }
@@ -470,6 +484,7 @@ export async function btcSignTx(
           currentTx = txmap["unsigned"];
         } else {
           currentTx = txmap[core.toHexString(reqDetails.getTxHash_asU8())];
+          if (!currentTx) throw new Error("Device requested an unavailable previous transaction");
         }
 
         if (txRequest.getRequestType() === Types.RequestType.TXMETA) {
