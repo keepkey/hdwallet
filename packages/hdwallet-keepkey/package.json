@@ -17,7 +17,7 @@
   "dependencies": {
     "@ethereumjs/common": "^2.4.0",
     "@ethereumjs/tx": "^3.3.0",
-    "@keepkey/device-protocol": "https://github.com/keepkey/device-protocol.git#30d95c3dade6107c7759d35785cb8e6b04f9817d",
+    "@keepkey/device-protocol": "https://github.com/keepkey/device-protocol.git#339fb9cf49374f5ce138b0cde9faa13f4224ca5a",
     "@keepkey/hdwallet-core": "1.53.16",
     "@keepkey/proto-tx-builder": "^0.9.1",
     "@shapeshiftoss/bitcoinjs-lib": "5.2.0-shapeshift.2",
