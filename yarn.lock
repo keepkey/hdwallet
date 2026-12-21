@@ -1151,10 +1151,9 @@
     "@jridgewell/resolve-uri" "^3.1.0"
     "@jridgewell/sourcemap-codec" "^1.4.14"
 
-"@keepkey/device-protocol@npm:@bithighlander/device-protocol@7.20.0":
-  version "7.20.0"
-  resolved "https://registry.yarnpkg.com/@bithighlander/device-protocol/-/device-protocol-7.20.0.tgz#4d760ac1f935d1a21f7498d8590334760233e965"
-  integrity sha512-HvzRtkv1Y7Tf7q1j11IN1k+92DwACEMgvxEGQ7oOvWbiHqrs+JO6pVxw4fsd9WjpnYKKPSlrauLxAwS15ZQtBQ==
+"@keepkey/device-protocol@https://github.com/keepkey/device-protocol.git#30d95c3dade6107c7759d35785cb8e6b04f9817d":
+  version "7.14.1"
+  resolved "https://github.com/keepkey/device-protocol.git#30d95c3dade6107c7759d35785cb8e6b04f9817d"
   dependencies:
     google-protobuf "3.21.4"
 
