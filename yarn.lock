@@ -1151,9 +1151,9 @@
     "@jridgewell/resolve-uri" "^3.1.0"
     "@jridgewell/sourcemap-codec" "^1.4.14"
 
-"@keepkey/device-protocol@https://github.com/keepkey/device-protocol.git#339fb9cf49374f5ce138b0cde9faa13f4224ca5a":
+"@keepkey/device-protocol@https://github.com/keepkey/device-protocol.git#62a1d42b8a4bd94b60e87a17c9eebb1dc290cf51":
   version "7.14.1"
-  resolved "https://github.com/keepkey/device-protocol.git#339fb9cf49374f5ce138b0cde9faa13f4224ca5a"
+  resolved "https://github.com/keepkey/device-protocol.git#62a1d42b8a4bd94b60e87a17c9eebb1dc290cf51"
   dependencies:
     google-protobuf "3.21.4"
 
