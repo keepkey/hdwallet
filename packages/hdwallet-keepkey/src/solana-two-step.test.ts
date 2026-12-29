@@ -158,19 +158,31 @@ describe("Solana two-step device review", () => {
   it("requires both certified lookup capabilities before a guarded two-step review", async () => {
     const guarded = (n: number) => ({
       ...transaction(n, true),
-      schema: { payload: Uint8Array.from(Buffer.from("4b4b534f4c53433104", "hex")), signature: bytes(64, 8), signerKeyId: 128 },
+      schema: {
+        payload: Uint8Array.from(Buffer.from("4b4b534f4c53433104", "hex")),
+        signature: bytes(64, 8),
+        signerKeyId: 128,
+      },
       certificate: bytes(139, 9),
-      lutProof: { accounts: Array.from({ length: 20 }, (_, i) => bytes(32, i)), signature: bytes(64, n), signerKeyId: 128 },
+      lutProof: {
+        accounts: Array.from({ length: 20 }, (_, i) => bytes(32, i)),
+        signature: bytes(64, n),
+        signerKeyId: 128,
+      },
     });
     for (const extra of [[], [33], [34]]) {
       const f = fixture(true, extra);
-      await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).rejects.toThrow(/Guarded/);
+      await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).rejects.toThrow(
+        /Guarded/
+      );
       expect(f.types()).toEqual([GET]);
     }
     const f = fixture(true, [33, 34]);
     f.reply(REQUEST, field1(challenge));
     f.reply(SIGNED, field1(signature));
-    await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).resolves.toEqual({ signature });
+    await expect(f.wallet.solanaSignTxTwoStep(guarded(1), genesis, async () => guarded(2))).resolves.toEqual({
+      signature,
+    });
     expect(f.types()).toEqual([GET, START, FINISH]);
   });
 
