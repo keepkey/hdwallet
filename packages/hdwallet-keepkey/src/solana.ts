@@ -1209,10 +1209,7 @@ export function isGuardedCertifiedSchema(payload: Uint8Array | string | undefine
   return bytes[8] === 4 && Buffer.from(bytes.subarray(0, 8)).toString("ascii") === "KKSOLSC1";
 }
 
-function assertReviewSupport(
-  review: { guarded: boolean; extended: boolean },
-  capabilities: readonly number[]
-): void {
+function assertReviewSupport(review: { guarded: boolean; extended: boolean }, capabilities: readonly number[]): void {
   const extended = capabilities.includes(CAPABILITY_SOLANA_CERTIFIED_LUT_20);
   if (review.guarded && (!extended || !capabilities.includes(CAPABILITY_SOLANA_GUARDED_CERTIFIED_SCHEMA))) {
     throw new Error("Guarded Solana schema requires compatible firmware and a certified lookup proof");
